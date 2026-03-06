@@ -1,0 +1,10 @@
+# Localization Parity Allowlist
+# One fnmatch pattern per line. Comments and blank lines are ignored.
+#
+# Use this for intentionally parked key families (feature-hidden flows),
+# so parity checks stay useful for active surfaces.
+#
+# Example patterns:
+# feature.hidden.*
+# legacy.v1.*
+# experimental.*

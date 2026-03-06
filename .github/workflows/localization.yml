@@ -1,0 +1,406 @@
+# iOS Localization CI Pipeline
+# 
+# PURPOSE:
+#   This workflow runs on every PR that modifies localization files to:
+#   1. Check for keys that exist in non-English files but still have English values
+#   2. Detect when English strings change (requiring retranslation)
+#   3. Generate translation task artifacts for the localization team
+#
+# TRIGGER CONDITIONS:
+#   - Any PR modifying *.lproj/Localizable.strings files
+#   - Manual dispatch for full localization audit
+#   - Weekly scheduled run to catch drift
+#
+# OUTPUTS:
+#   - PR comments with localization status
+#   - CI artifacts containing translation task files
+#   - Non-blocking warnings (does NOT block merge)
+#
+# AGENT USAGE:
+#   To run these checks locally (for verification before pushing):
+#     python3 localization_manager.py analyze
+#     python3 check_translation_completion.py --show-missing
+#     python3 track_english_changes.py --check --generate-tasks
+#
+#   To update baseline after intentional English changes:
+#     python3 track_english_changes.py --save-baseline
+#     git add .localization_baseline.json
+#     git commit -m "chore(localization): update baseline for changed English copy"
+
+name: Localization Audit
+
+on:
+  pull_request:
+    paths:
+      - '**/Localizable.strings'
+      - '.localization_baseline.json'
+  workflow_dispatch:
+    inputs:
+      generate_tasks:
+        description: 'Generate translation tasks even if no changes detected'
+        required: false
+        default: 'false'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+  schedule:
+    # Run weekly on Sundays at 00:00 UTC to catch any drift
+    - cron: '0 0 * * 0'
+
+env:
+  # Configure these for your project:
+  RESOURCES_PATH: ${{ vars.RESOURCES_PATH || 'Resources' }}
+  LANGUAGES: ${{ vars.LANGUAGES || 'es,de,fr,ja,pt-BR,it,ko,zh-Hans,zh-Hant,ru,ar,hi' }}
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  # ============================================================================
+  # JOB 1: Detect localization files changed in this PR
+  # ============================================================================
+  detect-changes:
+    name: Detect Localization Changes
+    runs-on: ubuntu-latest
+    outputs:
+      english_changed: ${{ steps.check.outputs.english_changed }}
+      any_localization_changed: ${{ steps.check.outputs.any_localization_changed }}
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # Need full history for diff
+
+      - name: Detect changed localization files
+        id: check
+        run: |
+          # Check if English file changed
+          if git diff --name-only origin/${{ github.base_ref }} HEAD | grep -q "en\.lproj/Localizable\.strings"; then
+            echo "english_changed=true" >> $GITHUB_OUTPUT
+            echo "📝 English localization changed - may need retranslations"
+          else
+            echo "english_changed=false" >> $GITHUB_OUTPUT
+          fi
+
+          # Check if any localization file changed
+          if git diff --name-only origin/${{ github.base_ref }} HEAD | grep -q "\.lproj/Localizable\.strings"; then
+            echo "any_localization_changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "any_localization_changed=false" >> $GITHUB_OUTPUT
+          fi
+
+  # ============================================================================
+  # JOB 2: Check for English values in non-English files (Edge Case 1)
+  # ============================================================================
+  check-untranslated-content:
+    name: Check for Untranslated Content
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: needs.detect-changes.outputs.any_localization_changed == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Run translation completion check
+        id: completion_check
+        run: |
+          # Run the completion check and capture output
+          python3 check_translation_completion.py --show-missing --limit 50 > completion_report.txt 2>&1 || true
+          cat completion_report.txt
+
+      - name: Check for suspicious English values
+        id: english_content_check
+        run: |
+          # This script checks if non-English files have values identical to English
+          # (excluding format strings, symbols, emojis, technical terms)
+          python3 << 'PYEOF'
+          import re
+          import sys
+          import os
+          from pathlib import Path
+
+          RESOURCES = Path(os.environ.get('RESOURCES_PATH', 'Resources'))
+          LANGUAGES = os.environ.get('LANGUAGES', 'es,de,fr,ja,pt-BR,it,ko,zh-Hans,zh-Hant,ru,ar,hi').split(',')
+
+          # Values that are expected to be identical across languages
+          # Add your own via EXEMPT_VALUES env var (comma-separated)
+          EXEMPT_VALUES = {
+              '%@', '%@ %@', '%@, %@', '%@°', '%@°E', '%@°N', '%@°S', '%@°W',
+              '•', '℞', '☉', '☽', '☾', '☿', '♀', '♂', '♃', '♄', '♅', '♆', '♇',
+              '✨', '⭐', '🌅', '🌌', '🌕', '🌙', '🌟', '📍', '🔔', '🔭', '🔮', '🚀', '🧭',
+              '⏰', '☀️', '🚀 %@', 'km', 'UTC', 'GMT', 'PRO',
+          }
+          
+          # Add custom exempt values from env
+          custom_exempt = os.environ.get('EXEMPT_VALUES', '').split(',')
+          EXEMPT_VALUES.update({v.strip() for v in custom_exempt if v.strip()})
+
+          def parse_strings(filepath):
+              if not filepath.exists():
+                  return {}
+              content = filepath.read_text(encoding='utf-8')
+              pattern = r'"([^"]+)"\s*=\s*"(.*?)";'
+              return {k: v for k, v in re.findall(pattern, content, re.DOTALL)}
+
+          def should_skip(key, value):
+              if key in EXEMPT_VALUES or value in EXEMPT_VALUES:
+                  return True
+              if value.startswith('%') and len(value) < 10:
+                  return True
+              if '{' in value and len(value) < 30:
+                  return True
+              if len(value) <= 2:
+                  return True
+              return False
+
+          en_path = RESOURCES / "en.lproj" / "Localizable.strings"
+          en_strings = parse_strings(en_path)
+
+          suspicious_keys = []
+
+          for lang in LANGUAGES:
+              lang_path = RESOURCES / f"{lang}.lproj" / "Localizable.strings"
+              lang_strings = parse_strings(lang_path)
+
+              for key, en_value in en_strings.items():
+                  if should_skip(key, en_value):
+                      continue
+
+                  if key in lang_strings and lang_strings[key] == en_value:
+                      # Value matches English exactly - likely untranslated
+                      suspicious_keys.append({
+                          'language': lang,
+                          'key': key,
+                          'value': en_value[:80] + '...' if len(en_value) > 80 else en_value
+                      })
+
+          # Write report
+          report_path = Path("suspicious_english_values.json")
+          import json
+          report_path.write_text(json.dumps(suspicious_keys, indent=2))
+
+          # Summary output
+          if suspicious_keys:
+              by_lang = {}
+              for item in suspicious_keys:
+                  by_lang.setdefault(item['language'], []).append(item)
+              
+              print(f"⚠️ Found {len(suspicious_keys)} keys with English values in non-English files:")
+              for lang, items in by_lang.items():
+                  print(f"  {lang}: {len(items)} keys")
+                  for item in items[:3]:  # Show first 3 per language
+                      print(f"    - {item['key']}: \"{item['value']}\"")
+                  if len(items) > 3:
+                      print(f"    ... and {len(items) - 3} more")
+              print(f"\nFull report: suspicious_english_values.json")
+              sys.exit(0)  # Don't fail, just report
+          else:
+              print("✅ No suspicious English values found in non-English files")
+          PYEOF
+
+      - name: Upload suspicious values report
+        uses: actions/upload-artifact@v4
+        with:
+          name: suspicious-english-values
+          path: suspicious_english_values.json
+          if-no-files-found: ignore
+
+  # ============================================================================
+  # JOB 3: Detect English string changes (Edge Case 2)
+  # ============================================================================
+  detect-english-changes:
+    name: Detect English String Changes
+    runs-on: ubuntu-latest
+    needs: detect-changes
+    if: |
+      needs.detect-changes.outputs.english_changed == 'true' || 
+      github.event.inputs.generate_tasks == 'true'
+    steps:
+      - name: Checkout PR
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Restore baseline from base branch
+        run: |
+          # Save the current state
+          cp .localization_baseline.json baseline_current.json 2>/dev/null || echo "{}" > baseline_current.json
+          
+          # Restore baseline from the base branch (main/master)
+          git fetch origin ${{ github.base_ref }} --depth=1
+          git checkout origin/${{ github.base_ref }} -- .localization_baseline.json || echo "No baseline in base branch"
+          
+          # Save the base baseline
+          cp .localization_baseline.json baseline_from_base.json 2>/dev/null || echo "{}" > baseline_from_base.json
+
+      - name: Check for English changes
+        id: check_changes
+        run: |
+          # Check what changed between baseline and current English
+          python3 track_english_changes.py --check --generate-tasks 2>&1 | tee change_report.txt || true
+          
+          # Check if any translation task files were generated
+          if ls translation_changes_*.json 1> /dev/null 2>&1; then
+            echo "has_changes=true" >> $GITHUB_OUTPUT
+            echo "task_count=$(ls translation_changes_*.json | wc -l)" >> $GITHUB_OUTPUT
+          else
+            echo "has_changes=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Summarize changes
+        if: steps.check_changes.outputs.has_changes == 'true'
+        run: |
+          echo "## 📝 English String Changes Detected" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "The following translation task files have been generated:" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          for file in translation_changes_*.json; do
+            lang=$(echo $file | sed 's/translation_changes_//' | sed 's/\.json$//')
+            count=$(python3 -c "import json; print(len(json.load(open('$file'))['tasks']))")
+            echo "- **$lang**: $count keys need translation" >> $GITHUB_STEP_SUMMARY
+          done
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "These files are attached as artifacts for the localization team." >> $GITHUB_STEP_SUMMARY
+
+      - name: Upload translation tasks
+        if: steps.check_changes.outputs.has_changes == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: translation-tasks
+          path: translation_changes_*.json
+          if-no-files-found: ignore
+
+      - name: Upload change report
+        uses: actions/upload-artifact@v4
+        with:
+          name: english-change-report
+          path: change_report.txt
+          if-no-files-found: ignore
+
+  # ============================================================================
+  # JOB 4: Post PR comment with summary
+  # ============================================================================
+  post-pr-comment:
+    name: Post PR Summary
+    runs-on: ubuntu-latest
+    needs: [detect-changes, check-untranslated-content, detect-english-changes]
+    if: |
+      always() && 
+      github.event_name == 'pull_request' &&
+      needs.detect-changes.outputs.any_localization_changed == 'true'
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+        continue-on-error: true
+
+      - name: Post PR comment
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const path = require('path');
+            
+            let body = '## 🌍 Localization Audit Results\n\n';
+            
+            // Check for suspicious English values
+            const suspiciousPath = 'artifacts/suspicious-english-values/suspicious_english_values.json';
+            if (fs.existsSync(suspiciousPath)) {
+              const suspicious = JSON.parse(fs.readFileSync(suspiciousPath, 'utf8'));
+              if (suspicious.length > 0) {
+                body += '### ⚠️ Potential Untranslated Strings\n\n';
+                body += `Found **${suspicious.length}** keys that have English values in non-English files:\n\n`;
+                body += '| Language | Count | Sample Keys |\n';
+                body += '|----------|-------|-------------|\n';
+                
+                const byLang = {};
+                suspicious.forEach(item => {
+                  if (!byLang[item.language]) byLang[item.language] = [];
+                  byLang[item.language].push(item.key);
+                });
+                
+                Object.entries(byLang).forEach(([lang, keys]) => {
+                  const sample = keys.slice(0, 3).join(', ');
+                  body += `| ${lang} | ${keys.length} | ${sample}${keys.length > 3 ? '...' : ''} |\n`;
+                });
+                
+                body += '\n> 💡 These may be intentional (format strings, technical terms) or may need translation.\n\n';
+              } else {
+                body += '### ✅ Untranslated Strings Check\n\nNo suspicious English values found in non-English files.\n\n';
+              }
+            }
+            
+            // Check for English changes
+            const hasEnglishChanges = fs.existsSync('artifacts/translation-tasks');
+            if (hasEnglishChanges) {
+              body += '### 📝 English String Changes Detected\n\n';
+              body += 'English copy has changed. Translation task files have been generated for:\n\n';
+              
+              const tasksDir = 'artifacts/translation-tasks';
+              const files = fs.readdirSync(tasksDir).filter(f => f.startsWith('translation_changes_'));
+              
+              files.forEach(file => {
+                const lang = file.replace('translation_changes_', '').replace('.json', '');
+                const data = JSON.parse(fs.readFileSync(path.join(tasksDir, file), 'utf8'));
+                body += `- **${lang}**: ${data.total_tasks} keys\n`;
+              });
+              
+              body += '\n> 📎 Translation task files are available as CI artifacts.\n';
+              body += '> Run `python3 track_english_changes.py --save-baseline` after translations are complete to update the baseline.\n\n';
+            }
+            
+            body += '---\n\n';
+            body += '<details>\n<summary>💡 Agent Quick Reference</summary>\n\n';
+            body += 'To run these checks locally:\n\n';
+            body += '```bash\n';
+            body += '# Check for untranslated content\n';
+            body += 'python3 check_translation_completion.py --show-missing\n\n';
+            body += '# Check for English changes\n';
+            body += 'python3 track_english_changes.py --check --generate-tasks\n\n';
+            body += '# Update baseline after translations\n';
+            body += 'python3 track_english_changes.py --save-baseline\n';
+            body += '```\n';
+            body += '</details>\n';
+            
+            // Post or update comment
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number
+            });
+            
+            const botComment = comments.find(comment => 
+              comment.user.type === 'Bot' && 
+              comment.body.includes('🌍 Localization Audit Results')
+            );
+            
+            if (botComment) {
+              await github.rest.issues.updateComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                comment_id: botComment.id,
+                body: body
+              });
+            } else {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body: body
+              });
+            }

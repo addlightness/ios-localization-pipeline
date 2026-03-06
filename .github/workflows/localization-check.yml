@@ -1,0 +1,148 @@
+name: Localization Compliance Check
+
+on:
+  push:
+    branches: [ main, develop ]
+    paths:
+      - '**.swift'
+      - '.github/workflows/localization-check.yml'
+  pull_request:
+    branches: [ main, develop ]
+    paths:
+      - '**.swift'
+
+env:
+  # Configure this for your project:
+  SOURCE_PATH: ${{ vars.SOURCE_PATH || '.' }}
+  PYTHON_VERSION: '3.11'
+
+jobs:
+  localization-check:
+    name: Check for Hardcoded Strings
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+    
+    - name: Run Localization Check
+      id: localization
+      run: |
+        python3 scripts/check_localization.py --path "${SOURCE_PATH}" --strict --json > localization_report.json || true
+        cat localization_report.json | python3 -m json.tool > localization_report_formatted.json || true
+        
+        # Count violations
+        ERRORS=$(python3 -c "import json; data=json.load(open('localization_report.json')); errors=[v for v in data if v['severity']=='error']; print(len(errors))" 2>/dev/null || echo "0")
+        echo "errors=$ERRORS" >> $GITHUB_OUTPUT
+        
+        if [ "$ERRORS" -gt 0 ]; then
+          echo "❌ Found $ERRORS hardcoded strings that need localization"
+          exit 1
+        else
+          echo "✅ All strings are properly localized"
+          exit 0
+        fi
+      continue-on-error: true
+    
+    - name: Comment PR
+      if: github.event_name == 'pull_request' && steps.localization.outputs.errors != '0'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          let report = '';
+          try {
+            const data = JSON.parse(fs.readFileSync('localization_report.json', 'utf8'));
+            const errors = data.filter(v => v.severity === 'error');
+            
+            report = `## ❌ Localization Issues Found\n\n`;
+            report += `Found **${errors.length} hardcoded strings** that should be localized.\n\n`;
+            report += `Please use \`NSLocalizedString()\` for all user-facing text.\n\n`;
+            
+            // Group by file
+            const byFile = {};
+            errors.forEach(v => {
+              if (!byFile[v.file]) byFile[v.file] = [];
+              byFile[v.file].push(v);
+            });
+            
+            for (const [file, violations] of Object.entries(byFile).slice(0, 5)) {
+              report += `### ${file}\n`;
+              violations.slice(0, 5).forEach(v => {
+                report += `- Line ${v.line}: \`${v.text.substring(0, 50)}${v.text.length > 50 ? '...' : ''}\`\n`;
+              });
+              report += '\n';
+            }
+            
+            if (errors.length > 25) {
+              report += `*... and ${errors.length - 25} more violations*\n`;
+            }
+            
+          } catch (e) {
+            report = '## ❌ Localization check failed\n\nCould not parse results.';
+          }
+          
+          github.rest.issues.createComment({
+            issue_number: context.issue.number,
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            body: report
+          });
+    
+    - name: Upload Report
+      if: always()
+      uses: actions/upload-artifact@v4
+      with:
+        name: localization-report
+        path: localization_report.json
+        if-no-files-found: ignore
+
+  # Optional: Pre-commit hook check
+  pre-commit:
+    name: Pre-commit Style Check
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+      
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ env.PYTHON_VERSION }}
+    
+    - name: Check for New Hardcoded Strings
+      run: |
+        # Only check files changed in this PR/push
+        if [ "${{ github.event_name }}" == "pull_request" ]; then
+          git fetch origin ${{ github.base_ref }} --depth=1
+          CHANGED_FILES=$(git diff --name-only origin/${{ github.base_ref }} -- '*.swift' | head -50)
+        else
+          CHANGED_FILES=$(git diff --name-only HEAD~1 -- '*.swift' | head -50)
+        fi
+        
+        if [ -z "$CHANGED_FILES" ]; then
+          echo "No Swift files changed"
+          exit 0
+        fi
+        
+        echo "Checking changed files:"
+        echo "$CHANGED_FILES"
+        
+        VIOLATIONS=0
+        for file in $CHANGED_FILES; do
+          if [ -f "$file" ]; then
+            echo "Checking: $file"
+            python3 scripts/check_localization.py --path "$file" --strict || VIOLATIONS=$((VIOLATIONS + 1))
+          fi
+        done
+        
+        if [ $VIOLATIONS -gt 0 ]; then
+          echo "❌ Found hardcoded strings in changed files"
+          exit 1
+        fi
