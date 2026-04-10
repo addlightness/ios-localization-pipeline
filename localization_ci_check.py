@@ -46,6 +46,7 @@ EXIT CODES:
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -61,6 +62,7 @@ def get_resources_path() -> Path:
 
 RESOURCES_PATH = get_resources_path()
 LANGUAGES = os.environ.get('LANGUAGES', 'es,de,fr,ja,pt-BR,it,ko,zh-Hans,zh-Hant,ru,ar,hi').split(',')
+BASE_LANGUAGE = os.environ.get('BASE_LANGUAGE', 'en')
 BASELINE_FILE = ".localization_baseline.json"
 
 # Default exempt values - format specifiers, symbols, emojis
@@ -100,7 +102,7 @@ def should_skip(key: str, value: str) -> bool:
 
 def check_untranslated_content() -> Tuple[List[Dict], bool]:
     """
-    Check for English values in non-English files (Edge Case 1).
+    Check for base-language values in localized files (Edge Case 1).
     
     Returns:
         Tuple of (list of suspicious keys, has_findings)
@@ -110,14 +112,14 @@ def check_untranslated_content() -> Tuple[List[Dict], bool]:
     print("=" * 70)
     print()
     
-    en_path = RESOURCES_PATH / "en.lproj" / "Localizable.strings"
+    en_path = RESOURCES_PATH / f"{BASE_LANGUAGE}.lproj" / "Localizable.strings"
     en_strings = parse_strings(en_path)
     
     if not en_strings:
-        print("❌ Could not load English strings file")
+        print(f"❌ Could not load base language strings file ({BASE_LANGUAGE})")
         return [], False
     
-    print(f"Loaded {len(en_strings)} keys from English base")
+    print(f"Loaded {len(en_strings)} keys from base language ({BASE_LANGUAGE})")
     print()
     
     suspicious_keys = []
@@ -143,7 +145,7 @@ def check_untranslated_content() -> Tuple[List[Dict], bool]:
         for item in suspicious_keys:
             by_lang.setdefault(item['language'], []).append(item)
         
-        print(f"⚠️  Found {len(suspicious_keys)} keys with English values in non-English files:")
+        print(f"⚠️  Found {len(suspicious_keys)} keys with base-language values in localized files:")
         print()
         
         for lang, items in sorted(by_lang.items()):
@@ -169,7 +171,7 @@ def check_untranslated_content() -> Tuple[List[Dict], bool]:
         
         return suspicious_keys, True
     else:
-        print("✅ No suspicious English values found in non-English files")
+        print("✅ No suspicious base-language values found in localized files")
         print()
         return [], False
 

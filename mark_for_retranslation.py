@@ -28,6 +28,8 @@ from pathlib import Path
 from typing import Dict, List
 
 RETRANSLATION_FILE = ".retranslation_queue.json"
+BASE_LANGUAGE = os.environ.get('BASE_LANGUAGE', 'en')
+DEFAULT_LANGUAGES = 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi'
 
 
 def parse_strings_file(filepath: str) -> Dict[str, str]:
@@ -66,8 +68,8 @@ def save_queue(queue: Dict):
 def mark_keys(keys: List[str], reason: str, resources_path: str):
     """Mark keys for retranslation."""
     queue = load_queue()
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    en_trans = parse_strings_file(en_path)
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    en_trans = parse_strings_file(base_path)
     
     marked_count = 0
     for key in keys:
@@ -93,8 +95,8 @@ def mark_keys(keys: List[str], reason: str, resources_path: str):
 
 def find_keys_by_pattern(pattern: str, resources_path: str) -> List[str]:
     """Find keys matching a pattern."""
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    en_trans = parse_strings_file(en_path)
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    en_trans = parse_strings_file(base_path)
     
     matching_keys = []
     for key in en_trans:
@@ -105,9 +107,9 @@ def find_keys_by_pattern(pattern: str, resources_path: str) -> List[str]:
 
 
 def find_keys_by_content(word: str, resources_path: str) -> List[str]:
-    """Find keys where English value contains a word."""
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    en_trans = parse_strings_file(en_path)
+    """Find keys where the base-language value contains a word."""
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    en_trans = parse_strings_file(base_path)
     
     word_lower = word.lower()
     matching_keys = []
@@ -127,11 +129,11 @@ def generate_tasks(resources_path: str, output_dir: str = '.'):
         print("No keys marked for retranslation")
         return
     
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    en_trans = parse_strings_file(en_path)
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    en_trans = parse_strings_file(base_path)
     
-    languages = os.environ.get('LANGUAGES', 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi').split(',')
-    languages = [l.strip() for l in languages]
+    languages = os.environ.get('LANGUAGES', DEFAULT_LANGUAGES).split(',')
+    languages = [l.strip() for l in languages if l.strip() and l.strip() != BASE_LANGUAGE]
     
     output_path = Path(output_dir)
     output_path.mkdir(exist_ok=True)
@@ -236,7 +238,7 @@ def main():
     )
     parser.add_argument(
         '--contains', '-c',
-        help='Mark keys where English value contains word'
+        help='Mark keys where the base-language value contains word'
     )
     parser.add_argument(
         '--file', '-f',

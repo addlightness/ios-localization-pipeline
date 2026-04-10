@@ -138,6 +138,7 @@ jobs:
           # Add custom exempt values from env
           custom_exempt = os.environ.get('EXEMPT_VALUES', '').split(',')
           EXEMPT_VALUES.update({v.strip() for v in custom_exempt if v.strip()})
+          BASE_LANGUAGE = os.environ.get('BASE_LANGUAGE', 'en')
 
           def parse_strings(filepath):
               if not filepath.exists():
@@ -157,7 +158,7 @@ jobs:
                   return True
               return False
 
-          en_path = RESOURCES / "en.lproj" / "Localizable.strings"
+          en_path = RESOURCES / f"{BASE_LANGUAGE}.lproj" / "Localizable.strings"
           en_strings = parse_strings(en_path)
 
           suspicious_keys = []

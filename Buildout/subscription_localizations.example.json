@@ -1,0 +1,14 @@
+{
+  "products": {
+    "com.example.app.pro.monthly": {
+      "en-US": {
+        "name": "Example App Pro Monthly",
+        "description": "7 days free, then $4.99/month."
+      },
+      "de-DE": {
+        "name": "Example App Pro Monat",
+        "description": "7 Tage gratis, dann 4,99 $/Monat."
+      }
+    }
+  }
+}

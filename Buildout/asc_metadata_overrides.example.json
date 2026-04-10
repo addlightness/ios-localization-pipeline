@@ -1,0 +1,33 @@
+{
+  "app": {
+    "name": "Example App",
+    "primary_locale": "en-US",
+    "sku": "EXAMPLE-IOS-001"
+  },
+  "app_info_localizations": {
+    "en-US": {
+      "name": "Example App",
+      "subtitle": "Simple subtitle",
+      "privacyPolicyUrl": "https://example.com/privacy"
+    },
+    "de-DE": {
+      "name": "Example App",
+      "subtitle": "Kurzer Untertitel",
+      "privacyPolicyUrl": "https://example.com/privacy"
+    }
+  },
+  "version_localizations": {
+    "en-US": {
+      "description": "Long App Store description.",
+      "keywords": "example,ios,app",
+      "promotionalText": "Short promo text.",
+      "supportUrl": "https://example.com/support"
+    },
+    "de-DE": {
+      "description": "Lange App-Store-Beschreibung.",
+      "keywords": "beispiel,ios,app",
+      "promotionalText": "Kurzer Promo-Text.",
+      "supportUrl": "https://example.com/support"
+    }
+  }
+}

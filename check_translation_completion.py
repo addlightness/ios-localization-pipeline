@@ -19,6 +19,9 @@ import os
 import re
 from typing import Dict, List, Set, Tuple
 
+BASE_LANGUAGE = os.environ.get('BASE_LANGUAGE', 'en')
+DEFAULT_LANGUAGES = 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi'
+
 
 # Keys and values that should remain the same across languages
 # These are format specifiers, symbols, emojis, and technical terms
@@ -30,7 +33,6 @@ DEFAULT_EXEMPT = [
 ]
 
 # Load additional exempt values from environment variable
-import os
 ADDITIONAL_EXEMPT = os.environ.get('EXEMPT_VALUES', '').split(',') if os.environ.get('EXEMPT_VALUES') else []
 KEYS_TO_SKIP: Set[str] = set(DEFAULT_EXEMPT + [v.strip() for v in ADDITIONAL_EXEMPT if v.strip()])
 
@@ -129,21 +131,21 @@ def main():
     
     args = parser.parse_args()
     
-    # Load English (base) translations
-    en_path = os.path.join(args.resources_path, 'en.lproj', 'Localizable.strings')
-    if not os.path.exists(en_path):
-        print(f"❌ English base file not found: {en_path}")
+    # Load base translations
+    base_path = os.path.join(args.resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    if not os.path.exists(base_path):
+        print(f"❌ Base language file not found: {base_path}")
         return
     
-    en_trans = parse_strings_file(en_path)
-    print(f"Base language (en) has {len(en_trans)} keys\n")
+    en_trans = parse_strings_file(base_path)
+    print(f"Base language ({BASE_LANGUAGE}) has {len(en_trans)} keys\n")
     
     # Determine which languages to check
     if args.lang:
         languages = [args.lang]
     else:
         # Get languages from env var or use defaults
-        languages = os.environ.get('LANGUAGES', 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi').split(',')
+        languages = os.environ.get('LANGUAGES', DEFAULT_LANGUAGES).split(',')
         languages = [l.strip() for l in languages if l.strip() != BASE_LANGUAGE]
     
     # Check each language

@@ -24,6 +24,7 @@ This skill covers the automated CI/CD pipeline for iOS localization quality assu
 **Configuration via environment variables**:
 - `RESOURCES_PATH`: Path to .lproj directories (default: `Resources`)
 - `LANGUAGES`: Comma-separated list of language codes
+- `BASE_LANGUAGE`: Source language code (default: `en`)
 - `EXEMPT_VALUES`: Additional values to exclude from checks
 
 ### Quick Reference for Agents

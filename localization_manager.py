@@ -33,10 +33,11 @@ from typing import Dict, List, Set, Tuple
 from collections import defaultdict
 
 # Configuration
-BASE_DIR = Path(__file__).parent / "MoonDaily" / "MoonDaily" / "Resources"
-BACKUP_DIR = Path(__file__).parent / "localization_backups"
-LANGUAGES = ["en", "es", "de", "fr", "ja", "pt-BR", "it", "ko", "zh-Hans", "zh-Hant", "ru", "ar", "hi"]
-BASE_LANGUAGE = "en"
+BASE_DIR = Path(os.environ.get("RESOURCES_PATH", Path(__file__).parent / "Resources"))
+BACKUP_DIR = Path(os.environ.get("LOCALIZATION_BACKUP_DIR", Path(__file__).parent / "localization_backups"))
+DEFAULT_LANGUAGES = ["en", "es", "de", "fr", "ja", "pt-BR", "it", "ko", "zh-Hans", "zh-Hant", "ru", "ar", "hi"]
+LANGUAGES = [lang.strip() for lang in os.environ.get("LANGUAGES", ",".join(DEFAULT_LANGUAGES)).split(",") if lang.strip()]
+BASE_LANGUAGE = os.environ.get("BASE_LANGUAGE", "en")
 IGNORE_UNTRANSLATED_KEYS = {
     "%@",
     "%@ %@",
@@ -88,6 +89,9 @@ IGNORE_UNTRANSLATED_KEYS = {
     "🚀 %@",
     "🧭",
 }
+
+if BASE_LANGUAGE not in LANGUAGES:
+    LANGUAGES = [BASE_LANGUAGE] + LANGUAGES
 
 
 class LocalizationEntry:

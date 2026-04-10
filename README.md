@@ -11,12 +11,18 @@ A comprehensive, reusable CI/CD pipeline and toolkit for iOS localization manage
 - **CSV Export/Import** - Easy spreadsheet workflows for translations
 - **Automatic Backups** - Timestamped backups before any changes
 - **Baseline Management** - Track English string changes over time
+- **Configurable Base Language** - Use `BASE_LANGUAGE` instead of assuming `en`
 
 ### Accessibility Checking
 - **Hardcoded String Detection** - Find strings that should be localized
 - **Accessibility Label Verification** - Check for missing accessibility labels
 - **Dynamic Type Support** - Verify fonts support accessibility sizing
 - **CI Integration** - Automated checks on every PR
+
+### App Store Connect Metadata
+- **App Metadata Localization** - Audit/apply app info and version localization payloads
+- **Subscription Localization** - Audit/apply auto-renewable subscription localizations
+- **Locked-State Handling** - Continue when ASC blocks edits on already-active records
 
 ## Quick Start
 
@@ -65,7 +71,11 @@ python3 scripts/check_localization.py --path YourApp/ --strict
 | `RESOURCES_PATH` | Path to your .lproj directories | `Resources` |
 | `LANGUAGES` | Comma-separated list of language codes | `es,de,fr,ja,pt-BR,it,ko,zh-Hans,zh-Hant,ru,ar,hi` |
 | `BASE_LANGUAGE` | Source language code | `en` |
+| `LOCALIZATION_BACKUP_DIR` | Backup directory for `localization_manager.py` | `localization_backups` |
 | `EXEMPT_VALUES` | Additional values to exclude from translation checks | (empty) |
+| `ASC_ISSUER_ID` | App Store Connect issuer ID | (empty) |
+| `ASC_KEY_ID` | App Store Connect key ID | (empty) |
+| `ASC_PRIVATE_KEY_PATH` | Path to App Store Connect `.p8` key | (empty) |
 
 ### GitHub Actions Configuration
 
@@ -152,6 +162,45 @@ python3 scripts/check_localization.py --path YourApp/ --json
 bash scripts/accessibility-check.sh
 ```
 
+### App Store Connect Metadata
+
+```bash
+# Install ASC script dependencies
+pip install -r Buildout/requirements.txt
+
+# Audit app metadata localizations
+python3 Buildout/asc_metadata_localize.py \
+  --bundle-id com.example.app \
+  --locales en-US,de-DE,fr-FR \
+  --overrides Buildout/asc_metadata_overrides.example.json
+
+# Apply only missing metadata locales
+python3 Buildout/asc_metadata_localize.py \
+  --bundle-id com.example.app \
+  --locales de-DE,fr-FR \
+  --overrides Buildout/asc_metadata_overrides.example.json \
+  --create-missing-only \
+  --apply
+
+# Audit subscription localizations
+python3 Buildout/asc_subscription_localize.py \
+  --bundle-id com.example.app \
+  --products com.example.app.pro.monthly \
+  --localizations Buildout/subscription_localizations.example.json \
+  --dry-run
+
+# Apply subscription localizations
+python3 Buildout/asc_subscription_localize.py \
+  --bundle-id com.example.app \
+  --products com.example.app.pro.monthly \
+  --localizations Buildout/subscription_localizations.example.json
+```
+
+Notes:
+- `Buildout/asc_metadata_localize.py` requires an editable App Store version for `version_localizations`. If none exists, it lists the current version states and tells you what to create.
+- `--create-missing-only` is useful when existing default locales are locked in App Store Connect and you only want to add new locales.
+- Use `--fail-on-locked` if you want locked ASC records to fail the run instead of being reported as warnings.
+
 ## GitHub Actions Integration
 
 The pipeline includes two workflows:
@@ -189,6 +238,13 @@ permissions:
 ├── .github/workflows/
 │   ├── localization.yml          # Main localization CI workflow
 │   └── localization-check.yml    # Hardcoded string detection
+├── Buildout/
+│   ├── asc_common.py             # Shared ASC API client/error helpers
+│   ├── asc_metadata_localize.py  # App metadata localization audit/apply
+│   ├── asc_subscription_localize.py  # Subscription localization audit/apply
+│   ├── asc_metadata_overrides.example.json
+│   ├── subscription_localizations.example.json
+│   └── requirements.txt          # ASC script dependencies
 ├── scripts/
 │   ├── check_localization.py     # Hardcoded string scanner
 │   ├── accessibility-check.sh    # Accessibility audit script
@@ -210,7 +266,7 @@ Your project should have this structure:
 ```
 YourApp/
 ├── Resources/
-│   ├── en.lproj/
+│   ├── <base>.lproj/
 │   │   └── Localizable.strings
 │   ├── de.lproj/
 │   │   └── Localizable.strings
@@ -231,7 +287,7 @@ python3 track_english_changes.py --save-baseline
 
 ### 2. Add New English Strings
 
-Edit `en.lproj/Localizable.strings` to add new keys.
+Edit `<BASE_LANGUAGE>.lproj/Localizable.strings` to add new keys.
 
 ### 3. Detect Changes
 

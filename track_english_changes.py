@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """
-Track changes to English strings that require re-translation in other languages.
+Track changes to base-language strings that require re-translation in other languages.
 
-When English copy changes (but keys stay the same), this tool detects which
+When base-language copy changes (but keys stay the same), this tool detects which
 translations are now outdated and need updating.
 
 Usage:
-    # Create baseline of current English strings
+    # Create baseline of current base-language strings
     python3 track_english_changes.py --save-baseline
     
-    # After modifying English strings, check what changed
+    # After modifying base-language strings, check what changed
     python3 track_english_changes.py --check
     
     # Check and generate translation tasks for changed keys only
@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Dict, List, Set, Tuple
 
 BASELINE_FILE = ".localization_baseline.json"
+BASE_LANGUAGE = os.environ.get('BASE_LANGUAGE', 'en')
+DEFAULT_LANGUAGES = 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi'
 
 
 def parse_strings_file(filepath: str) -> Dict[str, str]:
@@ -56,9 +58,9 @@ def compute_hash(value: str) -> str:
 
 
 def save_baseline(resources_path: str) -> Dict[str, str]:
-    """Save current English strings as baseline."""
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    en_trans = parse_strings_file(en_path)
+    """Save current base-language strings as baseline."""
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    en_trans = parse_strings_file(base_path)
     
     baseline = {
         'timestamp': datetime.now().isoformat(),
@@ -87,15 +89,15 @@ def load_baseline() -> Dict:
 
 def check_changes(resources_path: str, filter_pattern: str = None) -> List[Tuple[str, str, str]]:
     """
-    Check which English strings have changed since baseline.
+    Check which base-language strings have changed since baseline.
     
     Returns:
         List of (key, old_value, new_value) tuples
     """
     baseline = load_baseline()
     
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    current_en = parse_strings_file(en_path)
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    current_en = parse_strings_file(base_path)
     
     changes = []
     new_keys = []
@@ -135,11 +137,11 @@ def generate_translation_tasks(changes: List[Tuple[str, str, str]],
     
     Returns dict of language -> list of translation tasks
     """
-    en_path = os.path.join(resources_path, 'en.lproj', 'Localizable.strings')
-    current_en = parse_strings_file(en_path)
+    base_path = os.path.join(resources_path, f'{BASE_LANGUAGE}.lproj', 'Localizable.strings')
+    current_en = parse_strings_file(base_path)
     
-    languages = os.environ.get('LANGUAGES', 'de,fr,es,it,ja,ko,pt-BR,zh-Hans,zh-Hant,ru,ar,hi').split(',')
-    languages = [l.strip() for l in languages]
+    languages = os.environ.get('LANGUAGES', DEFAULT_LANGUAGES).split(',')
+    languages = [l.strip() for l in languages if l.strip() and l.strip() != BASE_LANGUAGE]
     
     tasks = {}
     
@@ -171,12 +173,12 @@ def generate_translation_tasks(changes: List[Tuple[str, str, str]],
 
 def main():
     parser = argparse.ArgumentParser(
-        description='Track changes to English strings that require re-translation.'
+        description='Track changes to base-language strings that require re-translation.'
     )
     parser.add_argument(
         '--save-baseline', '-s',
         action='store_true',
-        help='Save current English strings as baseline'
+        help='Save current base-language strings as baseline'
     )
     parser.add_argument(
         '--check', '-c',

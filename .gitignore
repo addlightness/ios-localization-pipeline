@@ -1,0 +1,36 @@
+.gitignore
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Localization pipeline artifacts
+localization_backups/
+localization_export_*.csv
+*.json
+!package*.json
+!tsconfig*.json
+!Buildout/*.example.json
+translation_changes_*.json
+retranslation_tasks_*.json
+suspicious_english_values.json
+
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+
+# Environment
+.env
+.env.local
